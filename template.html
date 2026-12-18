@@ -19,6 +19,12 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet">
+<script>
+// ── Vendedores: guarda el código del link ?v=CODIGO ──
+(function(){try{var v=new URLSearchParams(location.search).get("v");
+if(v){v=v.toUpperCase().replace(/[^A-Z0-9_-]/g,"").slice(0,20);if(v)localStorage.setItem("ds_seller",v);}}catch(e){}})();
+window.getSellerCode=function(){try{return localStorage.getItem("ds_seller")||null;}catch(e){return null;}};
+</script>
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
 import { getDatabase, ref, onValue, set, push, update, remove, get }
@@ -193,6 +199,17 @@ window._fb = {
         trackingGuia: "", trackingNote: "", trackingUrl: ""
       });
     } catch (e) { console.warn("tracking:", e.message); }
+    // Copia para el vendedor (solo lo necesario, sin teléfono ni dirección)
+    if (order.sellerCode) {
+      try {
+        await set(ref(db, "sellerOrders/" + order.sellerCode + "/" + newRef.key), {
+          id: order.id, date: order.date, status: order.status, subtotal: order.subtotal || 0, total: order.total,
+          customer: { name: (order.customer && order.customer.name) || "", dept: (order.customer && order.customer.dept) || "", mun: (order.customer && order.customer.mun) || "" },
+          items: (order.items || []).map(i => ({ name: i.name, qty: i.qty, price: i.price })),
+          trackingGuia: "", trackingNote: ""
+        });
+      } catch (e) { console.warn("vendedor:", e.message); }
+    }
     // Copia del pedido en la cuenta del cliente
     if (order.customerUid) {
       try { await set(ref(db, "customers/" + order.customerUid + "/orders/" + newRef.key), data); } catch (e) { console.warn("cliente:", e.message); }
@@ -206,6 +223,7 @@ window._fb = {
     up["orders/" + o._key] = null;
     up["tracking/" + o.id] = null;
     if (o.customerUid) up["customers/" + o.customerUid + "/orders/" + o._key] = null;
+    if (o.sellerCode) up["sellerOrders/" + o.sellerCode + "/" + o._key] = null;
     const newStock = {};
     if (o.restore !== false) {
       const back = {};
@@ -270,6 +288,14 @@ window._fb = {
         trackingGuia: o.trackingGuia || "", trackingNote: o.trackingNote || "", trackingUrl: o.trackingUrl || ""
       };
       if (o.customerUid) { const { _key, ...d } = o; up["customers/" + o.customerUid + "/orders/" + o._key] = d; }
+      if (o.sellerCode) {
+        up["sellerOrders/" + o.sellerCode + "/" + o._key] = {
+          id: o.id, date: o.date, status: o.status, subtotal: o.subtotal || 0, total: o.total,
+          customer: { name: (o.customer && o.customer.name) || "", dept: (o.customer && o.customer.dept) || "", mun: (o.customer && o.customer.mun) || "" },
+          items: (o.items || []).map(i => ({ name: i.name, qty: i.qty, price: i.price })),
+          trackingGuia: o.trackingGuia || "", trackingNote: o.trackingNote || ""
+        };
+      }
     });
     const cs = await get(ref(db, "meta/orderCounter"));
     const cur = cs.val();
@@ -285,6 +311,7 @@ window._fb = {
     up["orders/" + key + "/status"] = status;
     if (o && o.id) up["tracking/" + o.id + "/status"] = status;
     if (o && o.customerUid) up["customers/" + o.customerUid + "/orders/" + key + "/status"] = status;
+    if (o && o.sellerCode) up["sellerOrders/" + o.sellerCode + "/" + key + "/status"] = status;
     await update(ref(db), up);
   },
   updateOrderTracking: async (key, data, o) => {
@@ -294,6 +321,7 @@ window._fb = {
       up["orders/" + key + "/" + k] = v;
       if (o && o.id) up["tracking/" + o.id + "/" + k] = v;
       if (o && o.customerUid) up["customers/" + o.customerUid + "/orders/" + key + "/" + k] = v;
+      if (o && o.sellerCode && k !== "trackingUrl") up["sellerOrders/" + o.sellerCode + "/" + key + "/" + k] = v;
     });
     await update(ref(db), up);
   },
@@ -2411,7 +2439,7 @@ async function placeOrder(){
   const order={id:_oid,date:new Date().toISOString(),status:"Pendiente",subtotal,shipping,total,
     payment:{key:selectedPayment.key,label:selectedPayment.label,icon:selectedPayment.icon},
     pickupStore:pickupStore?{id:pickupStore.id,nombre:pickupStore.nombre,direccion:pickupStore.direccion}:null,
-    customer:{name,firstName:buyerType==="persona"?firstName:"",lastName:buyerType==="persona"?lastName:"",business:buyerType==="negocio"?business:"",tipo:buyerType,contact,dept,mun,address,notes},items,mayoreoTipo:mayoreoTipo||null};
+    customer:{name,firstName:buyerType==="persona"?firstName:"",lastName:buyerType==="persona"?lastName:"",business:buyerType==="negocio"?business:"",tipo:buyerType,contact,dept,mun,address,notes},items,mayoreoTipo:mayoreoTipo||null,sellerCode:(window.getSellerCode&&window.getSellerCode())||null};
   if(typeof _client!=="undefined" && _client) order.customerUid=_client.uid;
   orders.push(order);
   localStorage.setItem("lx_orders",JSON.stringify(orders));
@@ -4986,7 +5014,7 @@ function _myOrdersSave(m){ try{ localStorage.setItem("lx_my_orders",JSON.stringi
 function rememberMyOrder(o,key){
   if(!o||!o.id||!key) return;
   const m=_myOrdersLoad(), prev=m[o.id]||{};
-  m[o.id]={ key:key, customerUid:o.customerUid||prev.customerUid||"", payKey:(o.payment&&o.payment.key)||prev.payKey||"",
+  m[o.id]={ key:key, customerUid:o.customerUid||prev.customerUid||"", sellerCode:o.sellerCode||prev.sellerCode||"", payKey:(o.payment&&o.payment.key)||prev.payKey||"",
     voucher:o.comprobante||prev.voucher||"", items:(o.items||[]).map(function(i){return {id:i.id,qty:i.qty};}) };
   _myOrdersSave(m);
 }
@@ -5019,7 +5047,7 @@ async function cancelMyOrder(id,ev){
   const items=(mo.items||[]).map(function(i){ const p=products.find(function(x){return x.id===i.id;}); return {id:i.id,qty:i.qty,pkey:(p&&p._key)||null}; });
   let _ns=null;
   try{
-    _ns=await window._fb.cancelOrder({id:Number(id),_key:mo.key,customerUid:mo.customerUid||"",items:items,restore:true});
+    _ns=await window._fb.cancelOrder({id:Number(id),_key:mo.key,customerUid:mo.customerUid||"",sellerCode:mo.sellerCode||"",items:items,restore:true});
   }catch(e){
     console.warn("cancelOrder:",e);
     toast("No se pudo cancelar. Si el pedido ya está en proceso, comunícate con la tienda.","error"); return;
@@ -5160,7 +5188,7 @@ async function adminDeleteOrder(id){
   const items=(o.items||[]).map(function(i){ const p=products.find(function(x){return x.id===i.id;}); return {id:i.id,qty:i.qty,pkey:(p&&p._key)||null}; });
   let _ns=null;
   try{
-    _ns=await window._fb.cancelOrder({id:o.id,_key:o._key,customerUid:o.customerUid||"",items:items,restore:restore});
+    _ns=await window._fb.cancelOrder({id:o.id,_key:o._key,customerUid:o.customerUid||"",sellerCode:o.sellerCode||"",items:items,restore:restore});
   }catch(e){ console.warn("deleteOrder:",e); toast("No se pudo eliminar el pedido","error"); return; }
   if(restore){
     _applyRestoredStock(items,_ns);
