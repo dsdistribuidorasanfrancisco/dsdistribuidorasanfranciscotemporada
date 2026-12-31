@@ -94,6 +94,23 @@ async function _fbSignOut() {
 window._fbSignOut = _fbSignOut;
 
 // ── Exponer funciones al scope global ─────────────────────────
+// Seguridad: los pedidos los escribe el público, así que se neutraliza todo lo que pueda ser código
+function _limpio(v){
+  if(typeof v==="string"){
+    if(/^\s*(javascript|vbscript|data:text)/i.test(v)) return "";
+    return v.replace(/</g,"‹").replace(/>/g,"›").replace(/"/g,"”").replace(/'/g,"’");
+  }
+  if(Array.isArray(v)) return v.map(_limpio);
+  if(v&&typeof v==="object"){var o={};Object.keys(v).forEach(function(k){o[k]=k==="_key"?v[k]:_limpio(v[k]);});return o;}
+  return v;
+}
+function _limpiarPedido(p){
+  if(!p||typeof p!=="object") return p;
+  var o=_limpio(p);
+  ["id","total","subtotal","shipping"].forEach(function(k){if(k in o) o[k]=Number(o[k])||0;});
+  return o;
+}
+
 window._fb = {
   ready: () => fbReady,
 
@@ -117,7 +134,7 @@ window._fb = {
     onValue(ref(db, "orders"), snap => {
       const data = snap.val();
       if (data) {
-        const arr = Object.entries(data).map(([k, v]) => ({ _key: k, ...v }));
+        const arr = Object.entries(data).map(([k, v]) => _limpiarPedido({ ...v, _key: k }));
         cb(arr);
       } else {
         cb([]);
@@ -271,7 +288,7 @@ window._fb = {
   getTracking: async (id) => {
     if (!fbReady) return null;
     const snap = await get(ref(db, "tracking/" + id));
-    return snap.val();
+    return _limpiarPedido(snap.val());
   },
   // Administrador: sincroniza seguimiento público, cuentas de clientes y contador de pedidos
   syncOrderMirrors: async (arr) => {
@@ -383,7 +400,7 @@ window._fb = {
     if (!fbReady) return [];
     const snap = await get(ref(db, "customers/" + uid + "/orders"));
     const d = snap.val();
-    return d ? Object.entries(d).map(([k,v])=>({_key:k,...v})) : [];
+    return d ? Object.entries(d).map(([k,v])=>_limpiarPedido({...v,_key:k})) : [];
   },
   linkOrderToCustomer: async (orderKey, uid, order) => {
     if (!fbReady || !orderKey) return;
